@@ -1,4 +1,46 @@
 import { supabase } from '../supabase'
+import { normalizeNullableNumber, pickAllowedFields } from '../utils/payload'
+
+const SUPPLIER_COLUMNS = [
+  'name',
+  'document',
+  'phone',
+  'email',
+  'instagram',
+  'address',
+  'type',
+  'provided_items',
+  'average_delivery_days',
+  'payment_conditions',
+  'notes',
+] as const
+
+const SUPPLIER_PRODUCT_COLUMNS = [
+  'supplier_id',
+  'product_name',
+  'price',
+  'notes',
+] as const
+
+function buildSupplierPayload(supplier: Partial<Supplier>) {
+  const payload = pickAllowedFields(supplier, SUPPLIER_COLUMNS)
+
+  if ('average_delivery_days' in payload) {
+    payload.average_delivery_days = normalizeNullableNumber(payload.average_delivery_days)
+  }
+
+  return payload
+}
+
+function buildSupplierProductPayload(product: Partial<SupplierProduct>) {
+  const payload = pickAllowedFields(product, SUPPLIER_PRODUCT_COLUMNS)
+
+  if ('price' in payload) {
+    payload.price = normalizeNullableNumber(payload.price) ?? 0
+  }
+
+  return payload
+}
 
 export type SupplierProduct = {
   id: string
@@ -55,9 +97,9 @@ export async function getSuppliers() {
     })) as Supplier[]
   }
   
-  return data.map(supplier => ({
+  return data.map(({ supplier_products, ...supplier }) => ({
     ...supplier,
-    products: supplier.supplier_products
+    products: supplier_products
   })) as Supplier[]
 }
 
@@ -86,9 +128,11 @@ export async function getSupplier(id: string) {
 }
 
 export async function createSupplier(supplier: Partial<Supplier>) {
+  const payload = buildSupplierPayload(supplier)
+
   const { data, error } = await supabase
     .from('suppliers')
-    .insert([supplier])
+    .insert([payload])
     .select()
 
   if (error) {
@@ -99,9 +143,11 @@ export async function createSupplier(supplier: Partial<Supplier>) {
 }
 
 export async function updateSupplier(id: string, supplier: Partial<Supplier>) {
+  const payload = buildSupplierPayload(supplier)
+
   const { data, error } = await supabase
     .from('suppliers')
-    .update(supplier)
+    .update(payload)
     .eq('id', id)
     .select()
 
@@ -109,7 +155,10 @@ export async function updateSupplier(id: string, supplier: Partial<Supplier>) {
     console.error('Error updating supplier:', error)
     throw error
   }
-  return data ? data[0] : null
+  if (!data || data.length === 0) {
+    throw new Error('Não foi possível atualizar o fornecedor. Registro não encontrado ou sem permissão.')
+  }
+  return data[0]
 }
 
 export async function deleteSupplier(id: string) {
@@ -139,9 +188,10 @@ export async function getSupplierProducts(supplierId: string) {
 }
 
 export async function createSupplierProduct(product: Partial<SupplierProduct>) {
+  const payload = buildSupplierProductPayload(product)
   const { data, error } = await supabase
     .from('supplier_products')
-    .insert([product])
+    .insert([payload])
     .select()
 
   if (error) throw error
@@ -149,9 +199,10 @@ export async function createSupplierProduct(product: Partial<SupplierProduct>) {
 }
 
 export async function updateSupplierProduct(id: string, product: Partial<SupplierProduct>) {
+  const payload = buildSupplierProductPayload(product)
   const { data, error } = await supabase
     .from('supplier_products')
-    .update(product)
+    .update(payload)
     .eq('id', id)
     .select()
 

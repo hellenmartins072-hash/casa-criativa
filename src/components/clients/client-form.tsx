@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Client, createClient, updateClient } from '@/lib/api/clients'
+import { omitKeys } from '@/lib/utils/payload'
 import { getStores, Store } from '@/lib/api/stores'
 import { getCompanies, Company } from '@/lib/api/companies'
 import { Button } from '@/components/ui/button'
@@ -10,7 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card'
-import { Loader2, AlertTriangle } from 'lucide-react'
+import { Loader2, AlertTriangle, CheckCircle2, AlertCircle } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useEffect } from 'react'
 import { ClientTimeline } from '@/components/crm/client-timeline'
@@ -25,24 +26,34 @@ interface ClientFormProps {
 export function ClientForm({ initialData, isModal, onSuccess, onCancel }: ClientFormProps) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
+  const [redirecting, setRedirecting] = useState(false)
   const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
   const [stores, setStores] = useState<Store[]>([])
   const [companies, setCompanies] = useState<Company[]>([])
 
-  const [formData, setFormData] = useState<Partial<Client>>(
-    initialData || {
+  const [formData, setFormData] = useState<Partial<Client>>(() => {
+    if (initialData) {
+      const cleanInitialData = omitKeys(initialData, ['orders'])
+      return {
+        ...cleanInitialData,
+        birth_date: cleanInitialData.birth_date ? String(cleanInitialData.birth_date).slice(0, 10) : '',
+      }
+    }
+    return {
       full_name: '',
       whatsapp: '',
       email: '',
       cpf: '',
       address: '',
+      birth_date: '',
       client_type: 'Varejo',
       status: 'Ativo',
       preferred_payment: 'PIX',
       store_ids: [],
       internal_alert: '',
     }
-  )
+  })
 
   useEffect(() => {
     async function loadData() {
@@ -81,23 +92,38 @@ export function ClientForm({ initialData, isModal, onSuccess, onCancel }: Client
     e.preventDefault()
     setLoading(true)
     setError('')
+    setSuccess('')
 
     try {
-      let savedClient;
+      let savedClient
       if (initialData?.id) {
         savedClient = await updateClient(initialData.id, formData)
       } else {
         savedClient = await createClient(formData)
       }
-      
-      if (isModal && onSuccess) {
-        onSuccess(savedClient || formData as Client)
-      } else {
-        router.push('/clients')
-        router.refresh()
+
+      if (savedClient) {
+        const cleanSaved = omitKeys(savedClient as Client, ['orders'])
+        setFormData((prev) => ({
+          ...prev,
+          ...cleanSaved,
+          birth_date: cleanSaved.birth_date ? String(cleanSaved.birth_date).slice(0, 10) : '',
+        }))
       }
-    } catch (err: any) {
-      setError(err.message || 'Ocorreu um erro ao salvar o cliente.')
+
+      setSuccess(initialData?.id ? 'Cliente atualizado com sucesso!' : 'Cliente cadastrado com sucesso!')
+
+      if (isModal && onSuccess) {
+        onSuccess(savedClient || (formData as Client))
+      } else {
+        setRedirecting(true)
+        setTimeout(() => {
+          router.push('/clients')
+          router.refresh()
+        }, 1200)
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Ocorreu um erro ao salvar o cliente.')
     } finally {
       setLoading(false)
     }
@@ -116,7 +142,18 @@ export function ClientForm({ initialData, isModal, onSuccess, onCancel }: Client
       )}
       <form onSubmit={handleSubmit}>
         <CardContent className="space-y-6">
-          {error && <div className="text-red-500 text-sm">{error}</div>}
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-md text-sm flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+          {success && (
+            <div className="bg-green-50 border border-green-200 text-green-700 p-3 rounded-md text-sm flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{success}</span>
+            </div>
+          )}
           
           {formData.internal_alert && formData.internal_alert.trim() !== '' && (
             <div className="bg-red-50 border border-red-200 text-red-800 p-4 rounded-md flex items-start gap-3">
@@ -296,7 +333,7 @@ export function ClientForm({ initialData, isModal, onSuccess, onCancel }: Client
                 id="birth_date"
                 name="birth_date"
                 type="date"
-                value={formData.birth_date || ''}
+                value={formData.birth_date ? String(formData.birth_date).slice(0, 10) : ''}
                 onChange={handleChange}
               />
             </div>
@@ -315,17 +352,30 @@ export function ClientForm({ initialData, isModal, onSuccess, onCancel }: Client
               />
             </div>
           </div>
+
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-md text-sm flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+          {success && (
+            <div className="bg-green-50 border border-green-200 text-green-700 p-3 rounded-md text-sm flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{success}</span>
+            </div>
+          )}
         </CardContent>
         <CardFooter className="flex justify-end gap-2">
           <Button
             type="button"
             variant="outline"
             onClick={() => isModal && onCancel ? onCancel() : router.push('/clients')}
-            disabled={loading}
+            disabled={loading || redirecting}
           >
             Cancelar
           </Button>
-          <Button type="submit" className="bg-[#5C3D8F] hover:bg-[#4a3173] text-white" disabled={loading}>
+          <Button type="submit" className="bg-[#5C3D8F] hover:bg-[#4a3173] text-white" disabled={loading || redirecting}>
             {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Salvar
           </Button>

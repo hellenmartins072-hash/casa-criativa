@@ -3,13 +3,14 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { Company, createCompany, updateCompany, deleteCompany, createCompanyContact, updateCompanyContact, deleteCompanyContact, type CompanyContact } from '@/lib/api/companies'
+import { omitKeys } from '@/lib/utils/payload'
 import { getStores, type Store } from '@/lib/api/stores'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card'
-import { Loader2, Plus, Trash2 } from 'lucide-react'
+import { Loader2, Plus, Trash2, CheckCircle2, AlertCircle } from 'lucide-react'
 import { ClientTimeline } from '@/components/crm/client-timeline'
 import { Checkbox } from '@/components/ui/checkbox'
 
@@ -23,7 +24,9 @@ interface CompanyFormProps {
 export function CompanyForm({ initialData, isModal, onSuccess, onCancel }: CompanyFormProps) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
+  const [redirecting, setRedirecting] = useState(false)
   const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
   const [stores, setStores] = useState<Store[]>([])
 
   useEffect(() => {
@@ -41,8 +44,15 @@ export function CompanyForm({ initialData, isModal, onSuccess, onCancel }: Compa
   const [contacts, setContacts] = useState<Partial<CompanyContact>[]>(initialData?.contacts || [])
   const [deletedContacts, setDeletedContacts] = useState<string[]>([])
 
-  const [formData, setFormData] = useState<Partial<Company>>(
-    initialData || {
+  const [formData, setFormData] = useState<Partial<Company>>(() => {
+    if (initialData) {
+      const cleanInitialData = omitKeys(initialData, ['contacts', 'company_contacts'])
+      return {
+        ...cleanInitialData,
+        birth_date: cleanInitialData.birth_date ? String(cleanInitialData.birth_date).slice(0, 10) : '',
+      }
+    }
+    return {
       business_name: '',
       trading_name: '',
       cnpj: '',
@@ -52,11 +62,10 @@ export function CompanyForm({ initialData, isModal, onSuccess, onCancel }: Compa
       payment_methods: [],
       boleto_only: false,
       boleto_days: 30,
-      boleto_days: 30,
       birth_date: '',
       store_ids: []
     }
-  )
+  })
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value })
@@ -103,22 +112,23 @@ export function CompanyForm({ initialData, isModal, onSuccess, onCancel }: Compa
     e.preventDefault()
     setLoading(true)
     setError('')
+    setSuccess('')
 
     try {
       let companyId = initialData?.id
-      // 1. Salvar Empresa (Removendo o array de contacts para não dar erro no Supabase na hora de salvar só a empresa)
       const payloadToSave = { ...formData }
       delete payloadToSave.contacts
-      if (payloadToSave.birth_date === "") payloadToSave.birth_date = null;
+      if (payloadToSave.birth_date === '') payloadToSave.birth_date = null
 
+      let savedCompany: Company | null = null
       if (companyId) {
-        await updateCompany(companyId, payloadToSave)
+        savedCompany = await updateCompany(companyId, payloadToSave)
       } else {
-        const newCompany = await createCompany(payloadToSave)
-        companyId = newCompany.id
+        savedCompany = await createCompany(payloadToSave)
+        companyId = savedCompany?.id
       }
 
-      if (!companyId) throw new Error("Falha ao obter ID da empresa.")
+      if (!companyId) throw new Error('Falha ao obter ID da empresa.')
 
       // 2. Apagar Contatos Removidos
       for (const id of deletedContacts) {
@@ -135,16 +145,29 @@ export function CompanyForm({ initialData, isModal, onSuccess, onCancel }: Compa
           await createCompanyContact({ ...contact, company_id: companyId })
         }
       }
-      if (isModal && onSuccess) {
-        // Fetch the full company to pass back if needed, or just pass the payload
-        // Since we need the ID, and we have it:
-        onSuccess({ ...payloadToSave, id: companyId } as Company)
-      } else {
-        router.push('/companies')
-        router.refresh()
+
+      if (savedCompany) {
+        const cleanSaved = omitKeys(savedCompany, ['contacts', 'company_contacts'])
+        setFormData((prev) => ({
+          ...prev,
+          ...cleanSaved,
+          birth_date: cleanSaved.birth_date ? String(cleanSaved.birth_date).slice(0, 10) : '',
+        }))
       }
-    } catch (err: any) {
-      setError(err.message || 'Ocorreu um erro ao salvar a empresa.')
+
+      setSuccess(initialData?.id ? 'Empresa atualizada com sucesso!' : 'Empresa cadastrada com sucesso!')
+
+      if (isModal && onSuccess) {
+        onSuccess((savedCompany || { ...payloadToSave, id: companyId }) as Company)
+      } else {
+        setRedirecting(true)
+        setTimeout(() => {
+          router.push('/companies')
+          router.refresh()
+        }, 1200)
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Ocorreu um erro ao salvar a empresa.')
     } finally {
       setLoading(false)
     }
@@ -178,7 +201,18 @@ export function CompanyForm({ initialData, isModal, onSuccess, onCancel }: Compa
       )}
       <form onSubmit={handleSubmit}>
         <CardContent className="space-y-6">
-          {error && <div className="text-red-500 text-sm">{error}</div>}
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-md text-sm flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+          {success && (
+            <div className="bg-green-50 border border-green-200 text-green-700 p-3 rounded-md text-sm flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{success}</span>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2 md:col-span-2">
@@ -198,6 +232,17 @@ export function CompanyForm({ initialData, isModal, onSuccess, onCancel }: Compa
                 id="trading_name"
                 name="trading_name"
                 value={formData.trading_name || ''}
+                onChange={handleChange}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="birth_date">Data de Fundação</Label>
+              <Input
+                id="birth_date"
+                name="birth_date"
+                type="date"
+                value={formData.birth_date ? String(formData.birth_date).slice(0, 10) : ''}
                 onChange={handleChange}
               />
             </div>
@@ -397,6 +442,19 @@ export function CompanyForm({ initialData, isModal, onSuccess, onCancel }: Compa
             </div>
 
           </div>
+
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-md text-sm flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+          {success && (
+            <div className="bg-green-50 border border-green-200 text-green-700 p-3 rounded-md text-sm flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{success}</span>
+            </div>
+          )}
         </CardContent>
         <CardFooter className="flex justify-between items-center">
           <div>
@@ -405,7 +463,7 @@ export function CompanyForm({ initialData, isModal, onSuccess, onCancel }: Compa
                 type="button"
                 variant="destructive"
                 onClick={handleDeleteCompany}
-                disabled={loading}
+                disabled={loading || redirecting}
               >
                 <Trash2 className="h-4 w-4 mr-2" /> Excluir Empresa
               </Button>
@@ -416,11 +474,11 @@ export function CompanyForm({ initialData, isModal, onSuccess, onCancel }: Compa
               type="button"
               variant="outline"
               onClick={() => isModal && onCancel ? onCancel() : router.push('/companies')}
-              disabled={loading}
+              disabled={loading || redirecting}
             >
               Cancelar
             </Button>
-            <Button type="submit" className="bg-[#5C3D8F] hover:bg-[#4a3173] text-white" disabled={loading}>
+            <Button type="submit" className="bg-[#5C3D8F] hover:bg-[#4a3173] text-white" disabled={loading || redirecting}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Salvar
             </Button>

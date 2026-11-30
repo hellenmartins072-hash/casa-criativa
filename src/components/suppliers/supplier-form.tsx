@@ -3,12 +3,13 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Supplier, createSupplier, updateSupplier, createSupplierProduct, updateSupplierProduct, deleteSupplierProduct, deleteSupplier, type SupplierProduct } from '@/lib/api/suppliers'
+import { omitKeys } from '@/lib/utils/payload'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card'
-import { Loader2, Plus, Trash2 } from 'lucide-react'
+import { Loader2, Plus, Trash2, CheckCircle2, AlertCircle } from 'lucide-react'
 import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
@@ -49,15 +50,20 @@ function parseNotesToUIProduct(prod: SupplierProduct): UIProduct {
 export function SupplierForm({ initialData, isModal, onSuccess, onCancel }: SupplierFormProps) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
+  const [redirecting, setRedirecting] = useState(false)
   const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
 
   const [products, setProducts] = useState<UIProduct[]>(
     (initialData?.products || []).map(parseNotesToUIProduct)
   )
   const [deletedProducts, setDeletedProducts] = useState<string[]>([])
 
-  const [formData, setFormData] = useState<Partial<Supplier>>(
-    initialData || {
+  const [formData, setFormData] = useState<Partial<Supplier>>(() => {
+    if (initialData) {
+      return omitKeys(initialData, ['products', 'supplier_products'])
+    }
+    return {
       name: '',
       document: '',
       phone: '',
@@ -68,7 +74,7 @@ export function SupplierForm({ initialData, isModal, onSuccess, onCancel }: Supp
       payment_conditions: '',
       notes: '',
     }
-  )
+  })
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value })
@@ -123,20 +129,22 @@ export function SupplierForm({ initialData, isModal, onSuccess, onCancel }: Supp
     e.preventDefault()
     setLoading(true)
     setError('')
+    setSuccess('')
 
     try {
       let supplierId = initialData?.id
       const payloadToSave = { ...formData }
       delete payloadToSave.products
 
+      let savedSupplier: Supplier | null = null
       if (supplierId) {
-        await updateSupplier(supplierId, payloadToSave)
+        savedSupplier = await updateSupplier(supplierId, payloadToSave)
       } else {
-        const newSupplier = await createSupplier(payloadToSave)
-        supplierId = newSupplier.id
+        savedSupplier = await createSupplier(payloadToSave)
+        supplierId = savedSupplier?.id
       }
 
-      if (!supplierId) throw new Error("Falha ao obter ID do fornecedor.")
+      if (!supplierId) throw new Error('Falha ao obter ID do fornecedor.')
 
       // Apagar produtos removidos
       for (const id of deletedProducts) {
@@ -156,7 +164,6 @@ export function SupplierForm({ initialData, isModal, onSuccess, onCancel }: Supp
         })
 
         const payload = {
-          id: prod.id,
           product_name: prod.product_name,
           price: prod.price || 0,
           notes: jsonNotes
@@ -168,15 +175,26 @@ export function SupplierForm({ initialData, isModal, onSuccess, onCancel }: Supp
           await createSupplierProduct({ ...payload, supplier_id: supplierId })
         }
       }
-      if (isModal && onSuccess) {
-        onSuccess(payloadToSave as Supplier)
-      } else {
-        router.push('/suppliers')
-        router.refresh()
+
+      if (savedSupplier) {
+        const cleanSaved = omitKeys(savedSupplier, ['products', 'supplier_products'])
+        setFormData((prev) => ({ ...prev, ...cleanSaved }))
       }
-    } catch (err: any) {
-      console.error("ERRO AO SALVAR:", err)
-      const errorMsg = err.message || err.details || JSON.stringify(err)
+
+      setSuccess(initialData?.id ? 'Fornecedor atualizado com sucesso!' : 'Fornecedor cadastrado com sucesso!')
+
+      if (isModal && onSuccess) {
+        onSuccess((savedSupplier || { ...payloadToSave, id: supplierId }) as Supplier)
+      } else {
+        setRedirecting(true)
+        setTimeout(() => {
+          router.push('/suppliers')
+          router.refresh()
+        }, 1200)
+      }
+    } catch (err: unknown) {
+      console.error('ERRO AO SALVAR:', err)
+      const errorMsg = err instanceof Error ? err.message : 'Ocorreu um erro ao salvar o fornecedor.'
       setError(`Erro: ${errorMsg}`)
     } finally {
       setLoading(false)
@@ -204,7 +222,6 @@ export function SupplierForm({ initialData, isModal, onSuccess, onCancel }: Supp
 
           <TabsContent value="dados" className="m-0">
             <CardContent className="space-y-6 pt-6">
-              {error && <div className="text-red-500 text-sm">{error}</div>}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2 md:col-span-2">
@@ -449,6 +466,23 @@ export function SupplierForm({ initialData, isModal, onSuccess, onCancel }: Supp
           </TabsContent>
         </Tabs>
 
+        {(error || success) && (
+          <div className="px-6 pt-4">
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-md text-sm flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+            {success && (
+              <div className="bg-green-50 border border-green-200 text-green-700 p-3 rounded-md text-sm flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{success}</span>
+              </div>
+            )}
+          </div>
+        )}
+
         <CardFooter className="flex justify-between border-t p-6 mt-4">
           <div>
             {initialData?.id && (
@@ -456,7 +490,7 @@ export function SupplierForm({ initialData, isModal, onSuccess, onCancel }: Supp
                 type="button"
                 variant="destructive"
                 onClick={handleDeleteSupplier}
-                disabled={loading}
+                disabled={loading || redirecting}
               >
                 Excluir Fornecedor
               </Button>
@@ -467,11 +501,11 @@ export function SupplierForm({ initialData, isModal, onSuccess, onCancel }: Supp
               type="button"
               variant="outline"
               onClick={() => isModal && onCancel ? onCancel() : router.push('/suppliers')}
-              disabled={loading}
+              disabled={loading || redirecting}
             >
               Cancelar
             </Button>
-            <Button type="submit" className="bg-[#5C3D8F] hover:bg-[#4a3173] text-white" disabled={loading}>
+            <Button type="submit" className="bg-[#5C3D8F] hover:bg-[#4a3173] text-white" disabled={loading || redirecting}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Salvar
             </Button>

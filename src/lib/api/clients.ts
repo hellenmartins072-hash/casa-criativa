@@ -1,5 +1,66 @@
 import { supabase } from '../supabase'
 import type { Database } from '../database.types'
+import {
+  normalizeDateValue,
+  normalizeNullableNumber,
+  normalizeNullableString,
+  pickAllowedFields,
+} from '../utils/payload'
+
+const CLIENT_COLUMNS = [
+  'full_name',
+  'whatsapp',
+  'additional_phone',
+  'email',
+  'cpf',
+  'address',
+  'birth_date',
+  'children_birthdays',
+  'store_ids',
+  'client_type',
+  'status',
+  'is_vip',
+  'preferred_payment',
+  'accepts_boleto',
+  'social_media',
+  'instagram',
+  'posts_products',
+  'discount_percentage',
+  'was_referred',
+  'referrer_name',
+  'company_id',
+  'notes',
+  'internal_alert',
+  'referral_credit',
+] as const
+
+function buildClientPayload(client: Partial<Client>) {
+  const payload = pickAllowedFields(client, CLIENT_COLUMNS)
+
+  if ('birth_date' in payload) {
+    payload.birth_date = normalizeDateValue(payload.birth_date)
+  }
+  if ('company_id' in payload) {
+    payload.company_id = normalizeNullableString(payload.company_id)
+  }
+  if ('preferred_payment' in payload) {
+    payload.preferred_payment = normalizeNullableString(payload.preferred_payment)
+  }
+  if (payload.client_type === '') {
+    delete payload.client_type
+  }
+  if (payload.status === '') {
+    delete payload.status
+  }
+  if ('discount_percentage' in payload) {
+    payload.discount_percentage = normalizeNullableNumber(payload.discount_percentage)
+  }
+  if ('referral_credit' in payload) {
+    payload.referral_credit = normalizeNullableNumber(payload.referral_credit)
+  }
+
+  return payload
+}
 
 export type Client = {
   id: string
@@ -77,8 +138,7 @@ export async function createClient(client: Partial<Client>) {
     }
   }
 
-  const payload = { ...client }
-  if (payload.birth_date === '') payload.birth_date = null
+  const payload = buildClientPayload(client)
 
   const { data, error } = await supabase
     .from('clients')
@@ -107,8 +167,7 @@ export async function updateClient(id: string, client: Partial<Client>) {
     }
   }
 
-  const payload = { ...client }
-  if (payload.birth_date === '') payload.birth_date = null
+  const payload = buildClientPayload(client)
 
   const { data, error } = await supabase
     .from('clients')
@@ -120,7 +179,10 @@ export async function updateClient(id: string, client: Partial<Client>) {
     console.error('Error updating client:', error)
     throw error
   }
-  return data ? data[0] : null
+  if (!data || data.length === 0) {
+    throw new Error('Não foi possível atualizar o cliente. Registro não encontrado ou sem permissão.')
+  }
+  return data[0]
 }
 
 export async function deleteClient(id: string) {

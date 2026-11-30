@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { createReseller, updateReseller, type Reseller } from "@/lib/api/resellers"
-import { Loader2, Plus } from "lucide-react"
+import { omitKeys } from "@/lib/utils/payload"
+import { Loader2, Plus, CheckCircle2, AlertCircle } from "lucide-react"
 import {
   Dialog,
   DialogContent,
@@ -35,46 +36,50 @@ export function ResellerFormDialog({
 }) {
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [closing, setClosing] = useState(false)
   const [error, setError] = useState("")
+  const [success, setSuccess] = useState("")
 
-  const [formData, setFormData] = useState<Partial<Reseller>>({
-    full_name: "",
-    document_number: "",
-    phone: "",
-    whatsapp: "",
-    social_media: "",
-    address: "",
-    bank_details: "",
-    notes: "",
-    status: "Ativo",
-    discount_percentage: 0,
-    birth_date: "",
-  })
-
-  useEffect(() => {
-    if (initialData && open) {
-      setFormData(initialData)
-    } else if (!open && !initialData) {
-      setFormData({
-        full_name: "",
-        document_number: "",
-        phone: "",
-        whatsapp: "",
-        social_media: "",
-        address: "",
-        bank_details: "",
-        notes: "",
-        status: "Ativo",
-        discount_percentage: 0,
-        birth_date: "",
-      })
+  const getInitialFormState = (): Partial<Reseller> => {
+    if (initialData) {
+      const cleanInitialData = omitKeys(initialData as Reseller & Record<string, unknown>, ["reseller_code"])
+      return {
+        ...cleanInitialData,
+        birth_date: cleanInitialData.birth_date ? String(cleanInitialData.birth_date).slice(0, 10) : "",
+      }
     }
-  }, [initialData, open])
+    return {
+      full_name: "",
+      document_number: "",
+      phone: "",
+      whatsapp: "",
+      social_media: "",
+      address: "",
+      bank_details: "",
+      notes: "",
+      status: "Ativo",
+      discount_percentage: 0,
+      birth_date: "",
+    }
+  }
+
+  const [formData, setFormData] = useState<Partial<Reseller>>(getInitialFormState)
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen)
+    setError("")
+    setSuccess("")
+    setClosing(false)
+    if (nextOpen || !initialData) {
+      setFormData(getInitialFormState())
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
     setError("")
+    setSuccess("")
 
     try {
       const payloadToSave = { ...formData };
@@ -85,17 +90,23 @@ export function ResellerFormDialog({
       } else {
         await createReseller(payloadToSave)
       }
-      setOpen(false)
+
+      setSuccess(initialData?.id ? "Revendedor atualizado com sucesso!" : "Revendedor cadastrado com sucesso!")
       if (onSave) onSave()
-    } catch (err) {
-      setError("Erro ao salvar revendedor.")
+      setClosing(true)
+      setTimeout(() => {
+        setOpen(false)
+        setClosing(false)
+      }, 900)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Erro ao salvar revendedor.")
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger>
         {triggerButton || (
           <Button className="bg-[#5C3D8F] hover:bg-[#4a3173] text-white flex items-center gap-2">
@@ -114,7 +125,18 @@ export function ResellerFormDialog({
           </DialogHeader>
           
           <div className="grid gap-4 py-4">
-            {error && <div className="text-red-500 text-sm">{error}</div>}
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-md text-sm flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+            {success && (
+              <div className="bg-green-50 border border-green-200 text-green-700 p-3 rounded-md text-sm flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{success}</span>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
@@ -155,7 +177,7 @@ export function ResellerFormDialog({
                 <Input
                   id="birth_date"
                   type="date"
-                  value={formData.birth_date || ''}
+                  value={formData.birth_date ? String(formData.birth_date).slice(0, 10) : ''}
                   onChange={(e) => setFormData({...formData, birth_date: e.target.value})}
                 />
               </div>
@@ -177,8 +199,8 @@ export function ResellerFormDialog({
                   id="discount_percentage"
                   type="number"
                   step="0.01"
-                  value={formData.discount_percentage || 0}
-                  onChange={(e) => setFormData({...formData, discount_percentage: parseFloat(e.target.value)})}
+                  value={Number.isNaN(formData.discount_percentage as number) ? '' : (formData.discount_percentage ?? 0)}
+                  onChange={(e) => setFormData({...formData, discount_percentage: e.target.value === '' ? 0 : parseFloat(e.target.value)})}
                 />
                 <p className="text-[10px] text-muted-foreground">Este % será abatido do preço de varejo no catálogo.</p>
               </div>
@@ -218,10 +240,10 @@ export function ResellerFormDialog({
             
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={loading}>
+            <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={loading || closing}>
               Cancelar
             </Button>
-            <Button type="submit" disabled={loading} className="bg-[#5C3D8F] hover:bg-[#4a3173] text-white">
+            <Button type="submit" disabled={loading || closing} className="bg-[#5C3D8F] hover:bg-[#4a3173] text-white">
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Salvar Revendedor
             </Button>

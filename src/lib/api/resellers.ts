@@ -1,4 +1,44 @@
 import { supabase } from '../supabase'
+import {
+  normalizeDateValue,
+  normalizeNullableNumber,
+  normalizeNullableString,
+  pickAllowedFields,
+} from '../utils/payload'
+
+const RESELLER_COLUMNS = [
+  'user_id',
+  'full_name',
+  'document_number',
+  'address',
+  'phone',
+  'whatsapp',
+  'social_media',
+  'bank_details',
+  'notes',
+  'birth_date',
+  'status',
+  'discount_percentage',
+] as const
+
+function buildResellerPayload(reseller: Partial<Reseller>) {
+  const payload = pickAllowedFields(reseller, RESELLER_COLUMNS)
+
+  if ('birth_date' in payload) {
+    payload.birth_date = normalizeDateValue(payload.birth_date)
+  }
+  if ('user_id' in payload) {
+    payload.user_id = normalizeNullableString(payload.user_id)
+  }
+  if ('discount_percentage' in payload) {
+    payload.discount_percentage = normalizeNullableNumber(payload.discount_percentage) ?? 0
+  }
+  if (payload.status === '') {
+    delete payload.status
+  }
+
+  return payload
+}
 
 export type Reseller = {
   id: string
@@ -45,8 +85,7 @@ export async function createReseller(reseller: Partial<Reseller>) {
     }
   }
 
-  const payload = { ...reseller }
-  if (payload.birth_date === '') payload.birth_date = null
+  const payload = buildResellerPayload(reseller)
 
   const { data, error } = await supabase
     .from('resellers')
@@ -75,8 +114,7 @@ export async function updateReseller(id: string, reseller: Partial<Reseller>) {
     }
   }
 
-  const payload = { ...reseller }
-  if (payload.birth_date === '') payload.birth_date = null
+  const payload = buildResellerPayload(reseller)
 
   const { data, error } = await supabase
     .from('resellers')
@@ -87,6 +125,9 @@ export async function updateReseller(id: string, reseller: Partial<Reseller>) {
   if (error) {
     console.error('Error updating reseller:', error)
     throw error
+  }
+  if (!data || data.length === 0) {
+    throw new Error('Não foi possível atualizar o revendedor. Registro não encontrado ou sem permissão.')
   }
   return data[0] as Reseller
 }

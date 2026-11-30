@@ -1,5 +1,69 @@
 import { supabase } from '../supabase'
 import type { Database } from '../database.types'
+import {
+  normalizeDateValue,
+  normalizeNullableNumber,
+  normalizeNullableString,
+  pickAllowedFields,
+} from '../utils/payload'
+
+const COMPANY_COLUMNS = [
+  'business_name',
+  'trading_name',
+  'cnpj',
+  'phone',
+  'instagram',
+  'address',
+  'store_ids',
+  'payment_methods',
+  'birth_date',
+  'boleto_only',
+  'boleto_days',
+  'status',
+  'notes',
+  'contact_quote_id',
+  'contact_approval_id',
+  'contact_finance_id',
+  'commission_type',
+  'commission_value',
+] as const
+
+const COMPANY_CONTACT_COLUMNS = [
+  'company_id',
+  'name',
+  'phone',
+  'email',
+  'role',
+  'notes',
+] as const
+
+function buildCompanyPayload(company: Partial<Company>) {
+  const payload = pickAllowedFields(company, COMPANY_COLUMNS)
+
+  if ('birth_date' in payload) {
+    payload.birth_date = normalizeDateValue(payload.birth_date)
+  }
+  if ('boleto_days' in payload) {
+    payload.boleto_days = normalizeNullableNumber(payload.boleto_days)
+  }
+  if ('commission_value' in payload) {
+    payload.commission_value = normalizeNullableNumber(payload.commission_value)
+  }
+  for (const fk of ['contact_quote_id', 'contact_approval_id', 'contact_finance_id'] as const) {
+    if (fk in payload) {
+      payload[fk] = normalizeNullableString(payload[fk])
+    }
+  }
+  if (payload.status === '') {
+    delete payload.status
+  }
+
+  return payload
+}
+
+function buildCompanyContactPayload(contact: Partial<CompanyContact>) {
+  return pickAllowedFields(contact, COMPANY_CONTACT_COLUMNS)
+}
 
 export type CompanyContact = {
   id: string
@@ -48,9 +112,9 @@ export async function getCompanies() {
     throw error
   }
   
-  return data.map(company => ({
+  return data.map(({ company_contacts, ...company }) => ({
     ...company,
-    contacts: company.company_contacts
+    contacts: company_contacts
   })) as Company[]
 }
 
@@ -92,8 +156,7 @@ export async function createCompany(company: Partial<Company>) {
     }
   }
 
-  const payload = { ...company }
-  if (payload.birth_date === '') payload.birth_date = null
+  const payload = buildCompanyPayload(company)
 
   const { data, error } = await supabase
     .from('companies')
@@ -122,8 +185,7 @@ export async function updateCompany(id: string, company: Partial<Company>) {
     }
   }
 
-  const payload = { ...company }
-  if (payload.birth_date === '') payload.birth_date = null
+  const payload = buildCompanyPayload(company)
 
   const { data, error } = await supabase
     .from('companies')
@@ -135,7 +197,10 @@ export async function updateCompany(id: string, company: Partial<Company>) {
     console.error('Error updating company:', error)
     throw error
   }
-  return data ? data[0] : null
+  if (!data || data.length === 0) {
+    throw new Error('Não foi possível atualizar a empresa. Registro não encontrado ou sem permissão.')
+  }
+  return data[0]
 }
 
 export async function deleteCompany(id: string) {
@@ -165,9 +230,10 @@ export async function getCompanyContacts(companyId: string) {
 }
 
 export async function createCompanyContact(contact: Partial<CompanyContact>) {
+  const payload = buildCompanyContactPayload(contact)
   const { data, error } = await supabase
     .from('company_contacts')
-    .insert([contact])
+    .insert([payload])
     .select()
 
   if (error) throw error
@@ -209,9 +275,10 @@ export async function createCompanyContact(contact: Partial<CompanyContact>) {
 }
 
 export async function updateCompanyContact(id: string, contact: Partial<CompanyContact>) {
+  const payload = buildCompanyContactPayload(contact)
   const { data, error } = await supabase
     .from('company_contacts')
-    .update(contact)
+    .update(payload)
     .eq('id', id)
     .select()
 
